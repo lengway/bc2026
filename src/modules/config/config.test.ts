@@ -6,6 +6,12 @@ describe('server configuration', () => {
   it('does not interpret false as a truthy string', () => {
     expect(readConfig({...valid, DEMO_MODE:'false', SMTP_SECURE:'true'})).toMatchObject({DEMO_MODE:false,SMTP_SECURE:true});
   });
+  it('requires only the key of the selected LLM provider', () => {
+    const { OPENAI_API_KEY, ...withoutKey } = valid;
+    expect(readConfig({...withoutKey, LLM_PROVIDER:'anthropic', ANTHROPIC_API_KEY:OPENAI_API_KEY, OPENAI_API_KEY:''}).LLM_PROVIDER).toBe('anthropic');
+    expect(() => readConfig({...valid, LLM_PROVIDER:'anthropic'})).toThrow('ANTHROPIC_API_KEY');
+    expect(() => readConfig(withoutKey)).toThrow('OPENAI_API_KEY');
+  });
   it('rejects invalid configuration without including values in errors', () => {
     expect(() => readConfig({...valid,APP_URL:'secret-value'})).toThrow('APP_URL');
     try { readConfig({...valid,APP_URL:'secret-value'}); }

@@ -10,7 +10,7 @@ import { createBillingService,createStripeProvider,type BillingProvider } from '
 import { createEventsService } from '@/modules/events';
 import { createJobsService } from '@/modules/jobs';
 import { createIdentityService,createProfileService,createSmtpMailer,type MagicLinkMailer } from '@/modules/identity';
-import { createLlmService,OpenAIProvider,type LlmProvider } from '@/modules/llm';
+import { createLlmProvider,createLlmService,type LlmProvider } from '@/modules/llm';
 import type { ServerConfig } from '@/modules/config';
 import { systemClock, type Clock } from '@/modules/shared';
 import { createLlmCallRecorder } from './llm-recorder';
@@ -21,7 +21,7 @@ export function createCoreRuntime(config:ServerConfig,overrides:{db?:Database;pr
   const now=overrides.now??systemClock;
   const catalog=createCatalogService();
   const llm=createLlmService({
-    provider:overrides.provider??new OpenAIProvider({apiKey:config.OPENAI_API_KEY}),
+    provider:overrides.provider??createLlmProvider(config),
     recordCall:createLlmCallRecorder(db),defaultModel:config.LLM_MODEL,defaultTimeoutMs:config.LLM_TIMEOUT_MS,now,
     modelForPrompt:(id)=>id==='eval.moves'?(config.LLM_MODEL_EVALUATION||undefined):(['intake.parse','persona.reply','copilot.reply','director.twist','practice.feedback'].includes(id)?(config.LLM_MODEL_DIALOGUE||undefined):undefined),
   });

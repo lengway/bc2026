@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { CopilotReply, createLlmService, DirectorTwist, EvaluatedMoves, GeneratedCase, GeneratedRubric, IntakeParsed, MockProvider, OpenAIProvider, PersonaReply, type LlmCallRecord, type LlmProvider } from '../index';
+import { AnthropicProvider, CopilotReply, createLlmProvider, createLlmService, DirectorTwist, EvaluatedMoves, GeneratedCase, GeneratedRubric, IntakeParsed, MockProvider, OpenAIProvider, PersonaReply, type LlmCallRecord, type LlmProvider } from '../index';
 import { createCatalogService } from '@/modules/catalog';
 
 const dirs: string[] = [];
@@ -155,5 +155,49 @@ describe('LLM service', () => {
     await expect(llm.run('test',{ profile: 'x' },z.object({ answer: z.number() }))).rejects.toThrow();
     expect(calls).toBe(1);
     expect(records).toMatchObject([{ status: 'provider_error', tokensIn: 7, tokensOut: 8192 }]);
+  });
+
+  describe('Claude provider', () => {
+    const message = (overrides: Record<string, unknown> = {}) => ({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: '{"answer":42}' }], usage: { input_tokens: 5, cache_creation_input_tokens: 2, cache_read_input_tokens: 1, output_tokens: 3 }, ...overrides });
+    const mockFetch = (body: unknown, requests: { headers: Headers; body: Record<string, unknown> }[] = []): typeof fetch => async (_url, init) => {
+      requests.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const request = { promptId: 'persona.reply', model: 'claude-opus-5-5', instructions: 'Reply', prompt: '{}', temperature: 0.2, signal: new AbortController().signal };
+
+    it('sets effort per role, omits temperature and opts into refusal fallback', async () => {
+      const requests: { headers: Headers; body: Record<string, unknown> }[] = [];
+      const provider = new AnthropicProvider({ apiKey: 'test-key', fetch: mockFetch(message(), requests) });
+      await provider.complete(request);
+      await provider.complete({ ...request, promptId: 'eval.moves', validationError: 'answer: Required' });
+      await provider.complete({ ...request, model: 'claude-haiku-5-5' });
+      expect(requests.map(({ body }) => body.output_config)).toEqual([{ effort: 'low' }, { effort: 'medium' }, { effort: 'low' }]);
+      for (const { body } of requests) { expect(body).not.toHaveProperty('temperature'); expect(body).not.toHaveProperty('betas'); }
+      expect(requests[0].body.fallbacks).toBe('default');
+      expect(requests[0].headers.get('anthropic-beta')).toContain('server-side-fallback-2026-07-01');
+      expect(requests[2].body).not.toHaveProperty('fallbacks');
+      expect(JSON.stringify(requests[1].body.messages)).toContain('answer: Required');
+    });
+
+    it('reads JSON text after thinking, with or without code fences, and counts cached input', async () => {
+      const plain = await new AnthropicProvider({ apiKey: 'test-key', fetch: mockFetch(message()) }).complete(request);
+      expect(plain).toEqual({ text: '{"answer":42}', model: 'claude-opus-5-5', tokensIn: 8, tokensOut: 3, finishReason: 'stop' });
+      const fenced = await new AnthropicProvider({ apiKey: 'test-key', fetch: mockFetch(message({ content: [{ type: 'text', text: '```json\n{"answer":42}\n```' }] })) }).complete(request);
+      expect(fenced.text).toBe('{"answer":42}');
+    });
+
+    it.each(['max_tokens', 'refusal'])('treats %s as an incomplete response without retrying', async (stop_reason) => {
+      const requests: { headers: Headers; body: Record<string, unknown> }[] = [], records: LlmCallRecord[] = [];
+      const llm = createLlmService({ provider: new AnthropicProvider({ apiKey: 'test-key', fetch: mockFetch(message({ stop_reason }), requests) }), recordCall: async (record) => { records.push(record); }, promptsDir: await template() });
+      await expect(llm.run('test', { profile: 'x' }, z.object({ answer: z.number() }))).rejects.toThrow('LLM response incomplete');
+      expect(requests).toHaveLength(1);
+      expect(records).toMatchObject([{ status: 'provider_error', tokensIn: 8, tokensOut: 3 }]);
+    });
+
+    it('creates the configured provider and names the missing key', () => {
+      expect(createLlmProvider({ LLM_PROVIDER: 'anthropic', ANTHROPIC_API_KEY: 'test-key' })).toBeInstanceOf(AnthropicProvider);
+      expect(createLlmProvider({ LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'test-key' })).toBeInstanceOf(OpenAIProvider);
+      expect(() => createLlmProvider({ LLM_PROVIDER: 'anthropic', OPENAI_API_KEY: 'test-key' })).toThrow('ANTHROPIC_API_KEY');
+    });
   });
 });

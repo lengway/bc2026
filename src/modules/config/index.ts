@@ -5,11 +5,13 @@ const Env = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   APP_URL: z.url(),
   DATABASE_URL: z.string().min(1),
-  LLM_PROVIDER: z.literal('openai').default('openai'),
+  LLM_PROVIDER: z.enum(['anthropic', 'openai']).default('openai'),
   LLM_MODEL: z.string().min(1),
   LLM_MODEL_DIALOGUE: z.string().optional(),
   LLM_MODEL_EVALUATION: z.string().optional(),
-  OPENAI_API_KEY: z.string().min(1),
+  /** Only the key of the selected provider is required. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
   DEMO_MODE: Flag,
   GUEST_ACCESS_ENABLED: Flag,
@@ -25,6 +27,9 @@ const Env = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
   STRIPE_PRICE_ID_MONTHLY: z.string().optional(),
   STRIPE_PRICE_ID_YEARLY: z.string().optional(),
+}).superRefine((env, context) => {
+  const key = env.LLM_PROVIDER === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY';
+  if (!env[key]?.trim()) context.addIssue({ code: 'custom', path: [key], message: 'Required for the selected LLM_PROVIDER' });
 });
 export type ServerConfig = z.infer<typeof Env>;
 
